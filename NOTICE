@@ -1,0 +1,12 @@
+lucene-typescript
+
+An independent TypeScript search library. Apache Lucene is a project of
+the Apache Software Foundation. The tokenizer tables were converted from
+Apache Lucene 10.6.1 StandardTokenizerImpl into run-length encoded data.
+The scoring and phrase matching logic adapts algorithms from Apache Lucene.
+
+Apache Lucene
+Copyright 2001-2025 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (http://www.apache.org/).
