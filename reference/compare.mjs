@@ -64,11 +64,13 @@ function refresh(k1 = 1.2, b = 0.75) {
 }
 function check(query, ...spec) {
   send(...spec)
-  const { hits } = searcher.search(query, { limit: writer.numDocs })
-  checks.push({
-    label: commands.length + ' ' + spec.join(' '),
-    want: ['Q', ...hits.map((h) => h.id + ',' + floatBits(h.score))],
-  })
+  for (const tieBreak of ['docId', 'id']) {
+    const { hits } = searcher.search(query, { limit: writer.numDocs, tieBreak })
+    checks.push({
+      label: commands.length + ' ' + tieBreak + ' ' + spec.join(' '),
+      want: ['Q', ...hits.map((h) => h.id + ',' + floatBits(h.score))],
+    })
+  }
 }
 function phrase(value, slop, positions = value.split(' ').map((_, i) => i)) {
   check(q.phrase('body', value.split(' '), slop, positions), 'P', value, slop, positions.join(','))
@@ -219,6 +221,15 @@ for (let i = 0; i < 40; i++) {
   const letters = Array.from('AÀÄßΣ.東京한あ한글123_ 👨‍👩‍👦éıİ,+:!’?👩🏽‍🔬🇺🇸')
   analysis(Array.from({ length: 30 + random(60) }, () => letters[random(letters.length)]).join(''))
 }
+
+// Sorting UTF-8 IDs by doc values exercises scalar order beyond the BMP.
+for (const id of ['🧊', '\uE000', 'é', 'e\u0301', '\uFEFFice', 'ice', 'a\0b']) {
+  add(id, 'cold')
+  docs.push('cold')
+}
+commit()
+refresh()
+check(q.term('body', 'cold'), 'T', 'cold')
 
 const lines = execFileSync('java', ['-cp', '.reference' + delimiter + jar, 'Reference'], {
   input: commands.join('\n') + '\n',

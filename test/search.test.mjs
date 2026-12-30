@@ -323,3 +323,77 @@ test('score explanations match the collector across nested queries and reject ov
   assert.throws(() => r.search({ type: 'bogus', field: 'body', term: 'fox' }), /Unknown/)
   assert.throws(() => new IndexSearcher({}), /Invalid index reader/)
 })
+
+test('stored ID ties give the same page across document replacements, merges and reopen', () => {
+  const writer = new IndexWriter({ maxBufferedDocs: 2, mergeFactor: 0 })
+  const expected = ['A', 'a', 'a\0', '\uFEFFcold', '\uFFFF', '\u{10000}', '🧊']
+  for (const id of [...expected].reverse()) writer.addDocument({ id, body: 'cold door' })
+  const original = writer.commit()
+  assert.deepEqual(ids(original, 'cold'), [...expected].reverse())
+  const first = original.search('cold', { limit: 3, tieBreak: 'id' })
+  assert.deepEqual(
+    first.hits.map((h) => h.id),
+    expected.slice(0, 3),
+  )
+  for (const id of ['a', '🧊', 'A']) writer.updateDocument({ id, body: 'cold door' })
+  const updated = writer.commit()
+  writer.forceMerge()
+  const merged = writer.commit()
+  for (const reader of [original, updated, merged, IndexReader.deserialize(merged.serialize())]) {
+    for (const query of [
+      q.term('body', 'cold'),
+      q.prefix('body', 'co'),
+      q.phrase('body', 'cold door'),
+      q.all(),
+    ]) {
+      const page = reader.search(query, { limit: 3, tieBreak: 'id' })
+      const next = reader.search(query, { after: page.hits.at(-1), tieBreak: 'id' })
+      assert.deepEqual(
+        [...page.hits, ...next.hits].map((h) => h.id),
+        expected,
+      )
+      assert.equal(next.totalHits, expected.length)
+      assert.deepEqual(ids(reader, query, { tieBreak: 'id', offset: 3 }), expected.slice(3))
+      assert.equal(reader.count(query), expected.length)
+    }
+    assert.equal(reader.count(q.term('id', 'missing')), 0)
+    assert.deepEqual(reader.search('cold', { limit: 0 }), { totalHits: expected.length, hits: [] })
+  }
+  assert.throws(() => original.search('cold', { tieBreak: 'invalid' }), /tieBreak/)
+  assert.throws(() => original.search('cold', { tieBreak: 'id', after: { docId: 1, score: 0 } }), /after.id/)
+})
+
+test('direct term collection agrees with the public match iterator over live postings', () => {
+  const writer = new IndexWriter({ maxBufferedDocs: 13, mergeFactor: 0 })
+  for (let i = 0; i < 199; i++)
+    writer.addDocument({ id: 'x' + (199 - i), body: ('cold '.repeat(i % 5) + 'door '.repeat(i % 3)).trim() })
+  const prior = writer.commit()
+  for (let i = 2; i < 199; i += 7) writer.deleteDocument('x' + i)
+  for (const reader of [prior, writer.commit()]) {
+    const searcher = new IndexSearcher(reader, { k1: 1.4 })
+    for (const query of [
+      'cold',
+      q.boost(q.term('body', 'DOOR'), 3),
+      q.phrase('body', ['cold']),
+      q.term('id', 'x71'),
+    ]) {
+      const all = Array.from(searcher.matches(query))
+      for (const tieBreak of ['docId', 'id']) {
+        const sorted = all.toSorted(
+          (a, b) => b.score - a.score || (tieBreak === 'id' ? (a.id < b.id ? -1 : 1) : a.docId - b.docId),
+        )
+        for (const limit of [0, 1, 13, 93, 500]) {
+          assert.deepEqual(searcher.search(query, { limit, tieBreak }), {
+            totalHits: all.length,
+            hits: sorted.slice(0, limit),
+          })
+          if (sorted.length > 6)
+            assert.deepEqual(
+              searcher.search(query, { limit, tieBreak, after: sorted[5] }).hits,
+              sorted.slice(6, 6 + limit),
+            )
+        }
+      }
+    }
+  }
+})

@@ -35,7 +35,10 @@ export interface Row {
   details?: ScoreDetail[]
 }
 
-type Plan = (leaf: Leaf, target?: number) => Iterable<Row>
+type Plan = ((leaf: Leaf, target?: number) => Iterable<Row>) & {
+  /** Collect a simple posting list without allocating a row and generator result per hit. */
+  collect?: (leaf: Leaf, accept?: (doc: number, score: number) => void) => number
+}
 const empty: Plan = () => []
 const byDoc = (a: Row, b: Row) => a.doc - b.doc
 
@@ -223,7 +226,7 @@ export class Planner {
     const idf = Math.fround(dfs.reduce((sum, df) => sum + this.similarity.idf(df, stats.docCount), 0))
     const { k1, b } = this.similarity
     const scorer = this.similarity.scorer(idf, stats.averageLength, boost)
-    return function* (leaf, target) {
+    const plan: Plan = function* (leaf, target) {
       const field = leaf.segment.fields.get(name)
       if (!field) return
       const lists: Postings[] = []
@@ -281,6 +284,23 @@ export class Planner {
         yield row
       }
     }
+    if (terms.length === 1) {
+      plan.collect = ({ segment, deleted }, accept) => {
+        const field = segment.fields.get(name)
+        const list = field?.postings(terms[0])
+        if (!list || !field) return 0
+        if (!accept && !deleted.size) return list.docFreq
+        let count = 0
+        for (let i = 0; i < list.docFreq; i++) {
+          const doc = list.docs[i]
+          if (deleted.size && deleted.has(doc)) continue
+          count++
+          if (accept) accept(doc, scorer(list.freq(i), field.norms[doc]))
+        }
+        return count
+      }
+    }
+    return plan
   }
 
   private phrase(

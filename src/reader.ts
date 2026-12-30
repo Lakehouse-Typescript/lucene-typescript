@@ -22,6 +22,7 @@ export interface Posting {
 }
 
 export interface ScoreDoc {
+  readonly id?: string
   readonly score: number
   readonly docId: number
 }
@@ -35,6 +36,8 @@ export interface SearchOptions {
   readonly limit?: number
   readonly offset?: number
   readonly after?: ScoreDoc
+  /** Use Unicode scalar order of the stored ID for score ties across snapshots. */
+  readonly tieBreak?: 'docId' | 'id'
 }
 
 export interface SearchResult {
@@ -169,8 +172,8 @@ export class IndexReader {
   }
 }
 
-function order(a: ScoreDoc, b: ScoreDoc): number {
-  return b.score - a.score || a.docId - b.docId
+function order(a: ScoreDoc, b: ScoreDoc, byId: boolean): number {
+  return b.score - a.score || (byId ? compareTerms(a.id!, b.id!) : a.docId - b.docId)
 }
 
 export class IndexSearcher {
@@ -200,22 +203,43 @@ export class IndexSearcher {
       base += leaf.segment.documents.length
     }
   }
-  search(input: Query | string, { limit = 10, offset = 0, after }: SearchOptions = {}): SearchResult {
+  search(
+    input: Query | string,
+    { limit = 10, offset = 0, after, tieBreak = 'docId' }: SearchOptions = {},
+  ): SearchResult {
+    if (tieBreak !== 'docId' && tieBreak !== 'id') throw new TypeError('Expected tieBreak to be docId or id')
+    const byId = tieBreak === 'id'
     integer(limit, 'limit')
     integer(offset, 'offset')
     if (after !== undefined) {
       integer(after.docId, 'after.docId')
       nonnegative(after.score, 'after.score')
+      if (byId) string(after.id, 'after.id', false)
       if (offset) throw new RangeError('Choose after or offset')
     }
     let totalHits = 0
     const keep = limit ? Math.min(this.reader.numDocs, limit + offset) : 0
-    const top = new Heap<SearchHit>((a, b) => order(b, a))
-    for (const hit of this.matches(input)) {
-      totalHits++
-      if (!keep || (after && order(hit, after) <= 0)) continue
-      if (top.size < keep) top.push(hit)
-      else if (order(hit, top.top) < 0) top.replace(hit)
+    const top = new Heap<SearchHit>((a, b) => order(b, a, byId))
+    const plan = this.plan(input)
+    let base = 0
+    for (const leaf of this.#snapshot.leaves) {
+      const documents = leaf.segment.documents
+      const accept = (doc: number, score: number) => {
+        // Visits follow increasing docId, so a later tie cannot displace a docId winner.
+        if (top.size === keep && (score < top.top.score || (!byId && score === top.top.score))) return
+        const document = documents[doc]
+        const hit = { id: document.id, document, docId: base + doc, score }
+        if (after && order(hit, after, byId) <= 0) return
+        if (top.size < keep) top.push(hit)
+        else if (order(hit, top.top, byId) < 0) top.replace(hit)
+      }
+      if (plan.collect) totalHits += plan.collect(leaf, keep ? accept : undefined)
+      else
+        for (const { doc, score } of plan(leaf)) {
+          totalHits++
+          if (keep) accept(doc, score)
+        }
+      base += documents.length
     }
     const hits: SearchHit[] = []
     while (top.size > offset) hits.push(top.pop())

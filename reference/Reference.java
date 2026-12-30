@@ -8,6 +8,7 @@ import org.apache.lucene.index.*;
 import org.apache.lucene.search.*;
 import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.ByteBuffersDirectory;
+import org.apache.lucene.util.BytesRef;
 
 // A line-based oracle. Only the local comparison script needs Java or Lucene.
 class Reference {
@@ -57,6 +58,7 @@ class Reference {
   }
 
   public static void main(String[] args) throws Exception {
+    var byId = new Sort(SortField.FIELD_SCORE, new SortField("id_sort", SortField.Type.STRING));
     var policy = new LogDocMergePolicy();
     policy.setMergeFactor(1000);
     try (var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -74,6 +76,7 @@ class Reference {
           case "I" -> {
             var doc = new Document();
             doc.add(new StringField("id", p[1], Field.Store.YES));
+            doc.add(new SortedDocValuesField("id_sort", new BytesRef(p[1])));
             doc.add(new TextField("body", decode(p[2]), Field.Store.NO));
             writer.addDocument(doc);
           }
@@ -87,13 +90,18 @@ class Reference {
             searcher.setSimilarity(new BM25Similarity(Float.parseFloat(p[1]), Float.parseFloat(p[2])));
           }
           default -> {
-            var out = new StringBuilder("Q");
             var stored = reader.storedFields();
-            for (var hit : searcher.search(query(p), reader.maxDoc()).scoreDocs) {
-              out.append('\t').append(stored.document(hit.doc).get("id"))
-                 .append(',').append(Float.floatToIntBits(hit.score));
+            var query = query(p);
+            for (var result : new TopDocs[] {
+                searcher.search(query, reader.maxDoc()),
+                searcher.search(query, reader.maxDoc(), byId, true)}) {
+              var out = new StringBuilder("Q");
+              for (var hit : result.scoreDocs) {
+                out.append('\t').append(stored.document(hit.doc).get("id"))
+                   .append(',').append(Float.floatToIntBits(hit.score));
+              }
+              System.out.println(out);
             }
-            System.out.println(out);
           }
         }
       }

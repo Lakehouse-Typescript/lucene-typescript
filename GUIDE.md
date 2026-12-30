@@ -93,15 +93,17 @@ Expansion collects up to 50 terms by default, capped at 1,024. Similarity uses t
 import { IndexSearcher } from 'lucene-typescript'
 
 const searcher = new IndexSearcher(reader, { k1: 1.2, b: 0.75 })
-const first = searcher.search('title:search', { limit: 10 })
+const first = searcher.search('title:search', { limit: 10, tieBreak: 'id' })
 const last = first.hits.at(-1)
 if (last) {
-  const next = searcher.search('title:search', { limit: 10, after: last })
+  const next = searcher.search('title:search', { limit: 10, tieBreak: 'id', after: last })
   console.log(next.totalHits, searcher.explain('title:search', last.id))
 }
 ```
 
-Results sort by descending score and then ascending snapshot-local `docId`. Use the same reader, query and scoring options for all pages. The string `id` remains stable across commits. `offset` supports direct page access. The default limit is ten. `totalHits` counts all matching live documents, including earlier pages. Use `reader.count(query)` for a count and `searcher.matches(query)` to stream matches in document order.
+Results sort by descending score. By default, equal scores use ascending snapshot-local `docId`. Set `tieBreak: 'id'` to order ties by the stored string ID in Unicode scalar order. The same IDs with equal scores then keep their order across rebuilds and merges. Pass the full last hit as `after` so the cursor includes both IDs. Use the same reader, query, scoring options and tie rule for all pages.
+
+`offset` supports direct page access. The default limit is ten. `totalHits` counts all matching live documents, including earlier pages. Use `reader.count(query)` for a count and `searcher.matches(query)` to stream matches in document order.
 
 For a field with `N` indexed documents and document frequency `df`, the inverse document frequency is `log(1 + (N - df + 0.5) / (df + 0.5))`. The score is the boost times IDF times the following frequency factor.
 
