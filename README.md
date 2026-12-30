@@ -1,6 +1,8 @@
-# lucene-typescript
+# Lucene TypeScript
 
 Full-text search for Node.js and browsers. Index documents, search an immutable snapshot and inspect why each result ranked where it did. The ESM library includes TypeScript declarations and runs with zero runtime dependencies.
+
+Node.js 20+ · [Quick start](#run-locally) · [Next step](#add-semantic-matches) · [Persist a commit](#persist-a-commit) · [Compatibility](#compatibility) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [License](#license)
 
 ```ts
 import { IndexWriter } from 'lucene-typescript'
@@ -75,6 +77,10 @@ The core entry point works in browsers. Save `reader.serialize()` as a `Uint8Arr
 This is an independent TypeScript implementation of the search features above. It uses its own versioned index format and a focused query language. The Java comparison suite runs [Apache Lucene 10.6.1](https://repo.maven.apache.org/maven2/org/apache/lucene/lucene-core/10.6.1/) as a reference and compares token text, positions, offsets, hit order and score bits. The runtime executes in JavaScript.
 
 The [guide](GUIDE.md) covers field configuration, query examples, ranking, file layout, snapshots and local verification. [The runnable example](examples/search.mjs) combines queries with updates to the index.
+
+## Add semantic matches
+
+Use the same document IDs for text hits and a [FAISS vector index](https://github.com/Lakehouse-Typescript/faiss-typescript). The [Lakesearch example](https://github.com/Lakehouse-Typescript/lakesearch-typescript) combines the two ranked lists and explains how each document earned its score.
 
 ## License
 
