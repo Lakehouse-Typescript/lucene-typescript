@@ -1,5 +1,7 @@
 import {
   type Document,
+  type TermVectorDocument,
+  type TermVectorResponse,
   type Query,
   type SearchHit,
   type SearchOptions,
@@ -52,3 +54,10 @@ void bad
 // @ts-expect-error Tie rules use the stored ID or internal document number.
 const unsupported: SearchOptions = { tieBreak: 'title' }
 void unsupported
+
+export function importVectors(response: TermVectorResponse, update: TermVectorDocument) {
+  const writer = new IndexWriter()
+  writer.addTermVectors(response)
+  writer.updateTermVectors(update)
+  return writer.commit().postings('body', 'red')
+}

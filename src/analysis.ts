@@ -168,7 +168,7 @@ export function copyDocument(doc: Document): Document {
 
 export interface Prepared {
   readonly document: Document
-  readonly fields: Map<string, Token[]>
+  readonly fields: Map<string, Pick<Token, 'term' | 'position'>[]>
 }
 
 const defaultAnalyzer = new Analyzer()

@@ -3,6 +3,7 @@ import { decode, type Directory, encode, type Snapshot } from './directory.js'
 import type { Query } from './query.js'
 import { IndexReader, IndexSearcher, snapshotOf } from './reader.js'
 import { Segment } from './segment.js'
+import { prepareTermVectors, type TermVectorDocument, type TermVectorResponse } from './term-vectors.js'
 import { integer, string } from './util.js'
 
 export interface WriterOptions extends SchemaOptions {
@@ -94,11 +95,22 @@ export class IndexWriter {
   }
   /** Validate the entire batch before admitting any document. */
   addDocuments(inputs: Iterable<Document>): void {
+    this.addBatch(inputs, (input) => this.#base.schema.prepare(input))
+  }
+  /** Import positional termvectors or a complete mtermvectors batch without the source documents. */
+  addTermVectors(response: TermVectorResponse): void {
+    const inputs = 'docs' in response ? response.docs : [response]
+    if (!Array.isArray(inputs)) {
+      throw new TypeError('Expected term vector documents')
+    }
+    this.addBatch(inputs, (input) => prepareTermVectors(this.#base.schema, input))
+  }
+  private addBatch<T>(inputs: Iterable<T>, prepare: (input: T) => Prepared): void {
     this.ensureOpen()
     const batch: Prepared[] = [],
       ids = new Set<string>()
     for (const input of inputs) {
-      const prepared = this.#base.schema.prepare(input)
+      const prepared = prepare(input)
       const id = prepared.document.id
       if (ids.has(id) || this.#pending.has(id) || this.#locations.has(id))
         throw new Error('Duplicate document id: ' + id)
@@ -114,7 +126,14 @@ export class IndexWriter {
   }
   updateDocument(input: Document): void {
     this.ensureOpen()
-    const prepared = this.#base.schema.prepare(input)
+    this.replace(this.#base.schema.prepare(input))
+  }
+  /** Replace one document after validating its vectors. */
+  updateTermVectors(input: TermVectorDocument): void {
+    this.ensureOpen()
+    this.replace(prepareTermVectors(this.#base.schema, input))
+  }
+  private replace(prepared: Prepared): void {
     this.deleteDocument(prepared.document.id)
     this.stage(prepared)
   }

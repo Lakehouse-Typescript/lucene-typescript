@@ -11,6 +11,7 @@ export { BM25Similarity, encodeNorm, decodeNorm, type BM25Options, type BM25Inpu
 export { MemoryDirectory, CommitConflictError, type Directory, type DirectoryData } from './directory.js'
 export { FST, type EditOptions, type FuzzyMatch } from './fst.js'
 export { q, parseQuery, type Query, type FuzzyOptions, type BooleanClauses } from './query.js'
+export type { TermVectorDocument, TermVectorResponse } from './term-vectors.js'
 export { IndexWriter, type WriterOptions } from './writer.js'
 export {
   IndexReader,
