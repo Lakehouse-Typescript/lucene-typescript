@@ -35,9 +35,17 @@ export interface Row {
   details?: ScoreDetail[]
 }
 
+interface TermPlan {
+  field: string
+  term: string
+  scorer: (frequency: number, norm: number) => number
+}
+
+type Collector = (leaf: Leaf, accept?: (doc: number, score: number) => void) => number
 type Plan = ((leaf: Leaf, target?: number) => Iterable<Row>) & {
-  /** Collect a simple posting list without allocating a row and generator result per hit. */
-  collect?: (leaf: Leaf, accept?: (doc: number, score: number) => void) => number
+  singleTerm?: TermPlan
+  /** Collect directly from postings without allocating a row and generator result per hit. */
+  collect?: Collector
 }
 const empty: Plan = () => []
 const byDoc = (a: Row, b: Row) => a.doc - b.doc
@@ -99,6 +107,66 @@ function iterator(plan: Plan, leaf: Leaf, target?: number) {
   }
 }
 
+// A term can be rare in one segment and common in another. Choose the shortest
+// posting list per segment, but keep the original clause order for scoring.
+function intersectTerms(terms: TermPlan[], scoringTerms: number): Collector {
+  return ({ segment, deleted }, accept) => {
+    const lists: Postings[] = []
+    const norms: Uint8Array[] = []
+    let anchor = 0
+    for (const term of terms) {
+      const field = segment.fields.get(term.field)
+      const list = field?.postings(term.term)
+      if (!field || !list) {
+        return 0
+      }
+      if (lists.length && list.docFreq < lists[anchor].docFreq) {
+        anchor = lists.length
+      }
+      lists.push(list)
+      norms.push(field.norms)
+    }
+
+    const lead = lists[anchor]
+    const cursors = new Uint32Array(lists.length)
+    let count = 0
+    outer: for (let i = 0; i < lead.docFreq; i++) {
+      const doc = lead.docs[i]
+      if (deleted.size && deleted.has(doc)) {
+        continue
+      }
+      cursors[anchor] = i
+      for (let j = 0; j < lists.length; j++) {
+        if (j === anchor) {
+          continue
+        }
+        const list = lists[j]
+        let at = cursors[j]
+        // Dense lists usually only need one step. Seek across larger gaps.
+        if (list.docs[at] < doc) {
+          at = list.find(doc, at + 1)
+          if (at === list.docFreq) {
+            return count
+          }
+          cursors[j] = at
+        }
+        if (list.docs[at] !== doc) {
+          continue outer
+        }
+      }
+      count++
+      if (accept) {
+        let score = 0
+        for (let j = 0; j < scoringTerms; j++) {
+          score += terms[j].scorer(lists[j].freq(cursors[j]), norms[j][doc])
+        }
+        accept(doc, nonnegative(Math.fround(score), 'combined score'))
+      }
+    }
+    return count
+  }
+}
+
 function booleanPlan(must: Plan[], filter: Plan[], should: Plan[], mustNot: Plan[], min: number): Plan {
   const required = must.concat(
     filter.map(
@@ -112,7 +180,7 @@ function booleanPlan(must: Plan[], filter: Plan[], should: Plan[], mustNot: Plan
   if (!required.length || min > 0) required.push(union(should, Math.max(1, min)))
   const excluded = mustNot.length ? union(mustNot, 1) : undefined
   if (required.length === 1 && !optional && !excluded) return required[0]
-  return function* (leaf, target) {
+  const plan: Plan = function* (leaf, target) {
     const others = required.slice(1).map((plan) => iterator(plan, leaf, target))
     const extra = optional && iterator(optional, leaf, target)
     const banned = excluded && iterator(excluded, leaf, target)
@@ -134,6 +202,18 @@ function booleanPlan(must: Plan[], filter: Plan[], should: Plan[], mustNot: Plan
       yield row
     }
   }
+  if (!should.length && !mustNot.length && min === 0) {
+    const clauses = must.concat(filter)
+    if (clauses.includes(empty) && clauses.every((clause) => clause === empty || clause.singleTerm)) {
+      return empty
+    }
+    // Filters participate in the intersection but only the leading must clauses score.
+    const terms = clauses.map((clause) => clause.singleTerm)
+    if (terms.every((term) => term !== undefined)) {
+      plan.collect = intersectTerms(terms, must.length)
+    }
+  }
+  return plan
 }
 
 // Sparse prefixes only visit their posting lists. Switch to a bit set for
@@ -294,6 +374,7 @@ export class Planner {
       }
     }
     if (terms.length === 1) {
+      plan.singleTerm = { field: name, term: terms[0], scorer }
       plan.collect = ({ segment, deleted }, accept) => {
         const field = segment.fields.get(name)
         const list = field?.postings(terms[0])

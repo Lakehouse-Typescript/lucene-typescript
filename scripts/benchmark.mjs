@@ -56,6 +56,8 @@ const cases = {
   fuzzy: q.fuzzy('body', 'indexign', { maxEdits: 1 }),
   fuzzyMany: q.fuzzy('body', 'token5c', { maxEdits: 2, prefixLength: 5 }),
   prefix: q.prefix('body', 'token3'),
+  intersection: 'search AND token5c',
+  filtered: q.boolean({ must: [q.term('body', 'search')], filter: [q.term('category', 'group-0')] }),
   boolean: 'search AND indexing -category:group-0',
 }
 const results = []

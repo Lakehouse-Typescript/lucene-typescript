@@ -297,6 +297,66 @@ test('Boolean intersections, filters, optional scoring and exclusions', () => {
   assert.equal(r.count(''), 0)
 })
 
+test('term intersections agree with streaming matches across segments, filters and deletions', () => {
+  const writer = new IndexWriter({
+    maxBufferedDocs: 5,
+    mergeFactor: 0,
+    fields: { tag: { type: 'keyword', boost: 2 } },
+  })
+  // The rarer term switches between segments. The last segment has no tag field.
+  writer.addDocuments([
+    { id: 'a', body: 'red', tag: 'A' },
+    { id: 'b', body: 'red blue', tag: 'B' },
+    { id: 'c', body: 'red', tag: 'A' },
+    { id: 'd', body: 'red red blue', tag: 'A' },
+    { id: 'e', body: 'red', tag: 'A' },
+    { id: 'f', body: 'blue' },
+    { id: 'g', body: 'blue red', tag: 'A' },
+    { id: 'h', body: 'blue' },
+    { id: 'i', body: 'blue' },
+    { id: 'j', body: 'red blue blue' },
+    { id: 'k', body: 'red blue' },
+  ])
+  const original = writer.commit()
+  writer.deleteDocument('b')
+  const deleted = writer.commit()
+  writer.forceMerge()
+  const red = q.term('body', 'RED')
+  const blue = q.term('body', 'blue')
+  const tag = q.term('tag', 'A')
+  for (const reader of [original, deleted, IndexReader.deserialize(writer.commit().serialize())]) {
+    const searcher = new IndexSearcher(reader, { k1: 1.7 })
+    for (const query of [
+      'red AND blue',
+      'red AND absent',
+      q.match('body', 'blue red', 'and'),
+      q.boolean({ must: [red, q.boost(blue, 3), red], filter: [tag] }),
+      q.boolean({ must: [tag, red], filter: [blue] }),
+      q.boolean({ filter: [red, blue, tag] }),
+      q.boolean({ must: [red, blue], should: [tag] }),
+      q.boolean({ must: [red, blue], mustNot: [tag] }),
+      q.boolean({ must: [red, blue], minimumShouldMatch: 1 }),
+    ]) {
+      const expected = [...searcher.matches(query)].sort((a, b) => b.score - a.score || a.docId - b.docId)
+      assert.deepEqual(searcher.search(query), { totalHits: expected.length, hits: expected })
+      assert.equal(searcher.count(query), expected.length)
+      assert.deepEqual(searcher.search(query, { after: expected[0], limit: 1 }).hits, expected.slice(1, 2))
+      for (const hit of expected) {
+        assert.equal(searcher.explain(query, hit.id).score, hit.score)
+      }
+    }
+  }
+})
+
+test('term intersections check score overflow only when collecting scored hits', () => {
+  const searcher = new IndexSearcher(build(['rare', 'a', 'b', 'c']), { k1: 0 })
+  const huge = q.boost(q.term('body', 'rare'), 2e38)
+  const query = q.boolean({ must: [huge, huge] })
+  assert.equal(searcher.count(query), 1)
+  assert.throws(() => searcher.search(query), /combined score/)
+  assert.equal(searcher.search(q.boolean({ filter: [huge, huge] })).hits[0].score, 0)
+})
+
 test('parser handles field scopes, boosts, escapes, prefix and invalid syntax', () => {
   const r = build(
     [
