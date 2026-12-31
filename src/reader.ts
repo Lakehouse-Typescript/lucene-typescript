@@ -130,7 +130,7 @@ export class IndexReader {
       const index = segment.fields.get(field)
       if (!index) return
       for (const [term, ordinal] of index.dictionary.entries(normalized)) {
-        if (!deleted.size || index.lists[ordinal].docs.some((doc) => !deleted.has(doc))) yield term
+        if (index.lists[ordinal].hasLiveDocs(deleted)) yield term
       }
     }
     let previous: string | undefined

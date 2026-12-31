@@ -85,7 +85,9 @@ const query = q.fuzzy('title', 'segemnts', {
 
 The example keeps the first two Unicode code points fixed. The remaining suffix uses optimal string alignment distance with adjacent transpositions. Set `transpositions` to `false` for Levenshtein distance. Edit limits range from zero through two, with two as the default.
 
-Expansion collects up to 50 terms by default, capped at 1,024. Similarity uses the edit distance divided by the shorter term length, subtracted from one. Equal similarities favor the earlier term in Unicode scalar order. Selected terms share the largest document frequency among the expansions. Very short matches can contribute zero score while still matching, as in the Java reference run.
+Expansion collects up to 50 terms by default, capped at 1,024. Only terms with at least one live document count toward `maxExpansions`. For example, with a limit of one, deleting the last document containing `cat` lets a fuzzy search for `cat` find `cot` immediately, even before a merge.
+
+Similarity uses the edit distance divided by the shorter term length, subtracted from one. Equal similarities favor the earlier term in Unicode scalar order. Selected terms share the largest document frequency among the expansions. Very short matches can contribute zero score while still matching, as in the Java reference run.
 
 ## Understand scores and pages
 

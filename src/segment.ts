@@ -13,6 +13,9 @@ export class Postings {
   get docFreq(): number {
     return this.docs.length
   }
+  hasLiveDocs(deleted: ReadonlySet<number>): boolean {
+    return this.docFreq > deleted.size || this.docs.some((doc) => !deleted.has(doc))
+  }
   freq(i: number): number {
     return this.starts[i + 1] - this.starts[i]
   }

@@ -229,6 +229,47 @@ test('global fuzzy top terms, blended frequencies, transpositions and zero boost
     assert.throws(() => r.search(fuzzy(opts)))
 })
 
+test('fuzzy expansion limits count terms with live postings across segments', () => {
+  const writer = new IndexWriter({ mergeFactor: 0, maxBufferedDocs: 2 })
+  writer.addDocuments([
+    { id: 'first', body: 'cat' },
+    { id: 'near', body: 'cot' },
+    { id: 'last', body: 'cat' },
+    { id: 'other', body: 'dog' },
+  ])
+  const query = q.fuzzy('body', 'cat', { maxEdits: 1, maxExpansions: 1 })
+  const original = writer.commit()
+  writer.deleteDocument('first')
+  const partial = writer.commit()
+  writer.updateDocument({ id: 'last', body: 'dog' })
+  const updated = writer.commit()
+  writer.forceMerge()
+
+  assert.deepEqual(ids(original, query), ['first', 'last'])
+  assert.deepEqual(ids(partial, query), ['last'])
+  assert.deepEqual(partial.explain(query, 'last').details[0].docFreqs, [2])
+  assert.equal(updated.docFreq('body', 'cat'), 2)
+  for (const reader of [updated, IndexReader.deserialize(updated.serialize()), writer.commit()]) {
+    assert.deepEqual(ids(reader, query), ['near'])
+    assert.equal(reader.count(query), 1)
+    assert.deepEqual(reader.explain(query, 'near').details[0].terms, ['cot'])
+  }
+})
+
+test('deleted terms cannot exhaust the default fuzzy expansion limit', () => {
+  const writer = new IndexWriter()
+  // All 50 terms tie with zza at one edit from zzz and sort before it.
+  const terms = Array.from('abcdefghijklmnopqrstuvwxy', (c) => c + 'zz z' + c + 'z')
+  writer.addDocuments([
+    { id: 'removed', body: terms.join(' ') },
+    { id: 'live', body: 'zza' },
+  ])
+  const before = writer.commit()
+  writer.deleteDocument('removed')
+  assert.deepEqual(ids(before, 'zzz~1'), ['removed'])
+  assert.deepEqual(ids(writer.commit(), 'zzz~1'), ['live'])
+})
+
 test('Boolean intersections, filters, optional scoring and exclusions', () => {
   const r = build(['red blue green', 'red blue', 'blue green', 'red green', 'red', 'blue', 'other'])
   const [red, blue, green] = ['red', 'blue', 'green'].map((t) => q.term('body', t))

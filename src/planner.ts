@@ -189,10 +189,19 @@ export class Planner {
     const edits = editOptions(options)
     const max = Math.min(1024, integer(options.maxExpansions ?? 50, 'maxExpansions', 1))
     if (edits.maxEdits === 0) return [{ term, similarity: 1 }]
-    const matches = this.snapshot.leaves.flatMap(({ segment }) => {
+    // Check each segment before deduplication. A term can be deleted here but live in another segment.
+    function* live({ segment, deleted }: Leaf) {
       const field = segment.fields.get(name)
-      return field ? [field.dictionary.fuzzy(term, edits)] : []
-    })
+      if (!field) {
+        return
+      }
+      for (const match of field.dictionary.fuzzy(term, edits)) {
+        if (field.lists[match.output].hasLiveDocs(deleted)) {
+          yield match
+        }
+      }
+    }
+    const matches = this.snapshot.leaves.map(live)
     const top = new Heap<Expansion>(competitive)
     const length = Array.from(term).length
     let last: string | undefined
