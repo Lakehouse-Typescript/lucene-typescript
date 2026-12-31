@@ -186,9 +186,10 @@ export class IndexSearcher {
     this.#snapshot = snapshotOf(reader)
     this.#planner = new Planner(this.#snapshot, new BM25Similarity(options))
   }
-  private plan(input: Query | string) {
+  private plan(input: Query | string, needsScores = true) {
     return this.#planner.compile(
       typeof input === 'string' ? parseQuery(input, this.reader.schema.defaultField) : input,
+      needsScores,
     )
   }
   /** Iterate matches in increasing, snapshot-local document order. */
@@ -220,7 +221,7 @@ export class IndexSearcher {
     let totalHits = 0
     const keep = limit ? Math.min(this.reader.numDocs, limit + offset) : 0
     const top = new Heap<SearchHit>((a, b) => order(b, a, byId))
-    const plan = this.plan(input)
+    const plan = this.plan(input, keep > 0)
     let base = 0
     for (const leaf of this.#snapshot.leaves) {
       const documents = leaf.segment.documents

@@ -1,78 +1,158 @@
+import type { Postings } from './segment.js'
 import { lowerBound } from './util.js'
 
-// Intersect position lists after subtracting query offsets. The shortest list
-// bounds candidate starts, even when the leading term occurs very often.
-function exact(lists: Uint32Array[], offsets: number[]): number {
-  let anchor = 0,
-    hits = 0
-  for (let i = 1; i < lists.length; i++) if (lists[i].length < lists[anchor].length) anchor = i
+type Matcher = (cursors: Uint32Array) => number
+
+// Use absolute indices into each posting list. The exclusive ends keep every
+// seek inside the current document without creating a subarray for each term.
+function exactMatcher(lists: Postings[], offsets: number[], needsScores: boolean): Matcher {
   const indices = new Uint32Array(lists.length)
-  outer: for (const pos of lists[anchor]) {
-    const start = pos - offsets[anchor]
-    if (start < 0) continue
+  const ends = new Uint32Array(lists.length)
+  return (cursors) => {
+    let anchor = 0
     for (let i = 0; i < lists.length; i++) {
-      if (i === anchor) continue
-      const target = start + offsets[i]
-      const list = lists[i]
-      if (list[indices[i]] < target) indices[i] = lowerBound(list, target, indices[i] + 1)
-      if (indices[i] === list.length) return hits
-      if (list[indices[i]] !== target) continue outer
+      const starts = lists[i].starts
+      indices[i] = starts[cursors[i]]
+      ends[i] = starts[cursors[i] + 1]
+      if (ends[i] - indices[i] < ends[anchor] - indices[anchor]) {
+        anchor = i
+      }
     }
-    hits++
+
+    // The shortest list bounds candidate starts, even for a frequent leading term.
+    const positions = lists[anchor].positions
+    let hits = 0
+    outer: for (let pos = indices[anchor]; pos < ends[anchor]; pos++) {
+      const start = positions[pos] - offsets[anchor]
+      if (start < 0) {
+        continue
+      }
+      for (let i = 0; i < lists.length; i++) {
+        if (i === anchor) {
+          continue
+        }
+        const target = start + offsets[i]
+        const list = lists[i].positions
+        let index = indices[i]
+        if (list[index] < target) {
+          // Consecutive hits usually need just one step.
+          index++
+          if (index < ends[i] && list[index] < target) {
+            index = lowerBound(list, target, index + 1, ends[i])
+          }
+          if (index === ends[i]) {
+            return hits
+          }
+          indices[i] = index
+        }
+        if (list[index] !== target) {
+          continue outer
+        }
+      }
+      if (!needsScores) {
+        return 1
+      }
+      hits++
+    }
+    return hits
   }
-  return hits
 }
 
-export function phraseFrequency(
-  lists: Uint32Array[],
+// One matcher per segment. Only the document bounds and cursors change between hits.
+export function phraseMatcher(
+  lists: Postings[],
   offsets: number[],
   terms: string[],
   slop: number,
-): number {
-  if (slop === 0) return exact(lists, offsets)
+  needsScores: boolean,
+): Matcher {
+  if (slop === 0) {
+    return exactMatcher(lists, offsets, needsScores)
+  }
   const size = lists.length
   const indices = new Uint32Array(size)
+  const ends = new Uint32Array(size)
   const next = new Int32Array(size).fill(-1)
+  const skip = new Uint32Array(size)
   const last = new Map<string, number>()
-  let high = -Infinity
-  const aligned = (i: number) => lists[i][indices[i]] - offsets[i]
   for (let i = 0; i < size; i++) {
     const previous = last.get(terms[i])
     if (previous !== undefined) {
       next[previous] = i
-      indices[i] = indices[previous] + 1
-      if (indices[i] >= lists[i].length) return 0
+      skip[i] = skip[previous] + 1
     }
     last.set(terms[i], i)
-    high = Math.max(high, aligned(i))
   }
-  // Repeated terms must consume different occurrences. Resolve a collision
-  // by advancing the later occurrence and propagating along the repeat group.
+
+  // Only the terms advanced in a window need their relative positions recomputed.
+  const aligned = new Int32Array(size)
+  let high: number
+  function align(i: number) {
+    const position = lists[i].positions[indices[i]] - offsets[i]
+    aligned[i] = position
+    high = Math.max(high, position)
+  }
+
+  // Repeated terms share a posting list and must consume different occurrences.
+  // Propagate collisions by advancing the later occurrence in the repeat group.
   function advance(i: number): boolean {
     while (true) {
-      if (++indices[i] === lists[i].length) return false
-      high = Math.max(high, aligned(i))
+      if (++indices[i] === ends[i]) {
+        return false
+      }
+      align(i)
       const other = next[i]
-      if (other === -1 || indices[other] !== indices[i]) return true
+      if (other === -1 || indices[other] !== indices[i]) {
+        return true
+      }
       i = other
     }
   }
-  let frequency = 0
-  while (true) {
-    let lead = 0,
-      second = Infinity
-    for (let i = 1; i < size; i++) {
-      const value = aligned(i)
-      if (value < aligned(lead)) {
-        second = aligned(lead)
-        lead = i
-      } else second = Math.min(second, value)
+
+  return (cursors) => {
+    high = -Infinity
+    for (let i = 0; i < size; i++) {
+      const starts = lists[i].starts
+      const start = starts[cursors[i]] + skip[i]
+      ends[i] = starts[cursors[i] + 1]
+      if (start >= ends[i]) {
+        return 0
+      }
+      indices[i] = start
+      align(i)
     }
-    let width = high - aligned(lead)
-    // Count the tightest window before the lead passes its successor.
-    let more: boolean
-    while ((more = advance(lead)) && aligned(lead) <= second) width = Math.min(width, high - aligned(lead))
-    if (width <= slop) frequency = Math.fround(frequency + Math.fround(1 / (1 + width)))
-    if (!more) return frequency
+    let frequency = 0
+    while (true) {
+      let lead = 0,
+        second = Infinity
+      for (let i = 1; i < size; i++) {
+        const value = aligned[i]
+        if (value < aligned[lead]) {
+          second = aligned[lead]
+          lead = i
+        } else {
+          second = Math.min(second, value)
+        }
+      }
+      let width = high - aligned[lead]
+      // Only scoring needs the tightest window before the lead passes its successor.
+      let more: boolean
+      while (true) {
+        if (!needsScores && width <= slop) {
+          return 1
+        }
+        more = advance(lead)
+        if (!more || aligned[lead] > second) {
+          break
+        }
+        width = Math.min(width, high - aligned[lead])
+      }
+      if (width <= slop) {
+        frequency = Math.fround(frequency + Math.fround(1 / (1 + width)))
+      }
+      if (!more) {
+        return frequency
+      }
+    }
   }
 }

@@ -153,6 +153,60 @@ test('exact, overlapping, sloppy, transposed and repeated phrase positions', () 
   assert.equal(gaps.count('the'), 0)
 })
 
+test('phrase counts, filters and full scores stay within each document across segments', () => {
+  const writer = new IndexWriter({
+    fields: { body: { stopWords: ['the'], stored: false } },
+    maxBufferedDocs: 4,
+    mergeFactor: 0,
+  })
+  const texts = [
+    'fox red',
+    'red the fox',
+    'red fox red fox',
+    'red',
+    'red red red',
+    'red fox red',
+    'red the fox red',
+    'fox red fox',
+    'red red red fox',
+    'red the red',
+    'red fox red fox red',
+    'fox fox red',
+  ]
+  writer.addDocuments(texts.map((body, i) => ({ id: String(i), body })))
+  writer.deleteDocument('5')
+  const segmented = writer.commit()
+  writer.forceMerge()
+  const merged = IndexReader.deserialize(writer.commit().serialize())
+
+  // The fox at position 2 in document 1 must not complete the phrase in document 0.
+  for (const [query, frequencies] of [
+    ['"red fox"', [0, 0, 2, 0, 0, 0, 0, 1, 1, 0, 2, 0]],
+    ['"red the fox"', [0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0]],
+    ['"red fox"~1', [0, 0.5, 2, 0, 0, 0, 0.5, 1, 1, 0, 2, 0]],
+    ['"red red"~1', [0, 0, 0.5, 0, 2, 0, 0, 0, 2, 0.5, 1, 0]],
+    ['"red fox red"~1', [0, 0, 1, 0, 0, 0, 0.5, 0, 0, 0, 2, 0]],
+  ]) {
+    const expected = frequencies.flatMap((f, i) => (f ? [String(i)] : []))
+    for (const reader of [segmented, merged]) {
+      const { hits } = reader.search(query, { limit: texts.length })
+      assert.deepEqual(hits.map((hit) => hit.id).sort(), [...expected].sort())
+      for (const hit of hits) {
+        const explanation = reader.explain(query, hit.id)
+        assert.equal(explanation.details[0].frequency, frequencies[hit.id])
+        assert.equal(explanation.score, hit.score)
+      }
+      assert.equal(reader.count(query), expected.length)
+      assert.deepEqual(reader.search(query, { limit: 0 }), { totalHits: expected.length, hits: [] })
+      const phrase = parseQuery(query)
+      const filtered = q.boolean({ filter: [phrase] })
+      assert.deepEqual(ids(reader, filtered), expected)
+      const excluded = q.boolean({ must: [q.all()], mustNot: [phrase] })
+      assert.equal(reader.count(excluded), reader.numDocs - expected.length)
+    }
+  }
+})
+
 test('global fuzzy top terms, blended frequencies, transpositions and zero boost', () => {
   const docs = ['lucene', 'luecne', 'lucent', 'luzene', 'xucene', 'lucent', 'lucent', 'lucent lucene']
   const r = build(docs, { maxBufferedDocs: 1, mergeFactor: 0 })

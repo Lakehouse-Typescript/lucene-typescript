@@ -1,8 +1,8 @@
 import type { Analyzer } from './analysis.js'
-import { BM25Similarity, decodeNorm } from './bm25.js'
+import { type BM25Similarity, decodeNorm } from './bm25.js'
 import type { Snapshot } from './directory.js'
 import { editOptions } from './fst.js'
-import { phraseFrequency } from './phrase.js'
+import { phraseMatcher } from './phrase.js'
 import { q, type FuzzyOptions, type Query } from './query.js'
 import type { FieldIndex, Leaf, Postings } from './segment.js'
 import { compareTerms, Heap, integer, mergeSorted, nonnegative, string } from './util.js'
@@ -217,6 +217,7 @@ export class Planner {
     offsets: number[],
     slop: number,
     boost: number,
+    needsScores: boolean,
     blended?: number,
   ): Plan {
     if (!terms.length) return empty
@@ -239,12 +240,13 @@ export class Planner {
       }
       const lead = lists[anchor]
       const cursors = new Uint32Array(lists.length)
+      const match = terms.length > 1 ? phraseMatcher(lists, offsets, terms, slop, needsScores) : undefined
       outer: for (let i = target === undefined ? 0 : lead.find(target); i < lead.docFreq; i++) {
         const doc = lead.docs[i]
         if (target !== undefined && doc !== target) return
         if (leaf.deleted.has(doc)) continue
-        let frequency = lead.freq(i)
-        if (terms.length > 1) {
+        let frequency: number
+        if (match) {
           cursors[anchor] = i
           for (let j = 0; j < lists.length; j++) {
             if (j === anchor) continue
@@ -253,17 +255,14 @@ export class Planner {
             if (at === list.docFreq) return
             if (list.docs[at] !== doc) continue outer
           }
-          frequency = phraseFrequency(
-            lists.map((list, j) => list.at(cursors[j])),
-            offsets,
-            terms,
-            slop,
-          )
+          frequency = match(cursors)
           if (!frequency) continue
+        } else {
+          frequency = lead.freq(i)
         }
         const norm = field.norms[doc]
-        const row: Row = { doc, score: scorer(frequency, norm) }
-        if (target !== undefined)
+        const row: Row = { doc, score: needsScores ? scorer(frequency, norm) : 0 }
+        if (needsScores && target !== undefined) {
           row.details = [
             {
               type: terms.length === 1 ? 'term' : 'phrase',
@@ -281,6 +280,7 @@ export class Planner {
               b,
             },
           ]
+        }
         yield row
       }
     }
@@ -308,6 +308,7 @@ export class Planner {
     analyzer: Analyzer,
     query: Extract<Query, { type: 'phrase' }>,
     boost: number,
+    needsScores: boolean,
   ): Plan {
     const slop = integer(query.slop ?? 0, 'slop')
     let terms: string[], offsets: number[]
@@ -324,10 +325,10 @@ export class Planner {
       offsets.forEach((p, i) => integer(p, 'position', i ? offsets[i - 1] + 1 : 0))
       offsets = offsets.map((p) => p - offsets[0])
     }
-    return this.positional(field, terms, offsets, slop, boost)
+    return this.positional(field, terms, offsets, slop, boost, needsScores)
   }
 
-  compile(query: Query, parentBoost = 1, depth = 0): Plan {
+  compile(query: Query, needsScores: boolean, parentBoost = 1, depth = 0): Plan {
     if (depth > 64) throw new RangeError('Query nesting exceeds 64')
     if (!query || typeof query !== 'object') throw new TypeError('Invalid query')
     const factor = nonnegative(query.boost ?? 1, 'boost')
@@ -344,12 +345,13 @@ export class Planner {
         }
       }
     if (query.type === 'boolean') {
-      const sub = (child: Query) => this.compile(child, boost, depth + 1)
+      const sub = (child: Query) => this.compile(child, needsScores, boost, depth + 1)
+      const unscored = (child: Query) => this.compile(child, false, boost, depth + 1)
       return booleanPlan(
         (query.must ?? []).map(sub),
-        (query.filter ?? []).map(sub),
+        (query.filter ?? []).map(unscored),
         (query.should ?? []).map(sub),
-        (query.mustNot ?? []).map(sub),
+        (query.mustNot ?? []).map(unscored),
         integer(query.minimumShouldMatch ?? 0, 'minimumShouldMatch'),
       )
     }
@@ -363,14 +365,15 @@ export class Planner {
       const terms = analyzer.analyze(query.text).map((t) => q.term(name, t.term))
       return this.compile(
         q.boolean(query.operator === 'and' ? { must: terms } : { should: terms }),
+        needsScores,
         boost,
         depth + 1,
       )
     }
     boost = Math.fround(nonnegative(boost * analyzer.options.boost, 'boost'))
-    if (query.type === 'phrase') return this.phrase(name, analyzer, query, boost)
+    if (query.type === 'phrase') return this.phrase(name, analyzer, query, boost, needsScores)
     const term = analyzer.normalize(query.term)
-    if (query.type === 'term') return this.positional(name, [term], [0], 0, boost)
+    if (query.type === 'term') return this.positional(name, [term], [0], 0, boost, needsScores)
     if (query.type === 'prefix')
       return function* (leaf, target) {
         const field = leaf.segment.fields.get(name)
@@ -388,7 +391,15 @@ export class Planner {
       const df = matches.reduce((largest, m) => Math.max(largest, docFreq(this.snapshot, name, m.term)), 0)
       return union(
         matches.map((m) =>
-          this.positional(name, [m.term], [0], 0, Math.fround(boost * Math.max(0, m.similarity)), df),
+          this.positional(
+            name,
+            [m.term],
+            [0],
+            0,
+            Math.fround(boost * Math.max(0, m.similarity)),
+            needsScores,
+            df,
+          ),
         ),
         1,
       )
