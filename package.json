@@ -2,6 +2,14 @@
   "name": "lucene-typescript",
   "version": "0.1.0",
   "description": "Full-text search in TypeScript with positional indexes, BM25, finite-state transducers and immutable segments.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/lucene-typescript.git"
+  },
+  "homepage": "https://github.com/Lakehouse-Typescript/lucene-typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/lucene-typescript/issues"
+  },
   "type": "module",
   "license": "Apache-2.0",
   "keywords": [

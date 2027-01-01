@@ -14,7 +14,7 @@ interface TermVectorEntry {
   }[]
 }
 
-interface TermVectorField {
+export interface TermVectorField {
   readonly terms: Readonly<Record<string, TermVectorEntry>>
   readonly field_statistics?: unknown
 }

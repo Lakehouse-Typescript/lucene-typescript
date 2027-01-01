@@ -2,7 +2,7 @@
 
 Full-text search for Node.js and browsers. Index documents, search an immutable snapshot and inspect why each result ranked where it did. The ESM library includes TypeScript declarations and runs with zero runtime dependencies.
 
-Node.js 20+ · [Quick start](#run-locally) · [Next step](#add-semantic-matches) · [Persist a commit](#persist-a-commit) · [Compatibility](#compatibility) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [License](#license)
+Node.js 20+ · [Quick start](#run-locally) · [Install from source](#install-from-source) · [Next step](#add-semantic-matches) · [Persist a commit](#persist-a-commit) · [Compatibility](#compatibility) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [License](#license)
 
 ```ts
 import { IndexWriter } from 'lucene-typescript'
@@ -35,7 +35,7 @@ npm run demo
 npm run demo -- 'title:search OR "inverted index"~1'
 ```
 
-`npm pack` builds an installable tarball. In a separate project, install the tarball with `npm install /path/to/lucene-typescript-0.1.0.tgz`.
+[Install from source](#install-from-source) to use this checkout in another project.
 
 ## What the engine does
 
@@ -81,6 +81,18 @@ The [guide](GUIDE.md) covers field configuration, query examples, ranking, file 
 ## Add semantic matches
 
 Use the same document IDs for text hits and a [FAISS vector index](https://github.com/Lakehouse-Typescript/faiss-typescript). The [Lakesearch example](https://github.com/Lakehouse-Typescript/lakesearch-typescript) combines the two ranked lists and explains how each document earned its score.
+
+## Install from source
+
+From the repository root, install this checkout in a temporary project. The last command imports `IndexWriter` from the archive and prints its name.
+
+```sh
+npm install
+app=$(mktemp -d)
+npm pack --silent --pack-destination "$app"
+npm --prefix "$app" install "$app"/*.tgz
+(cd "$app" && node --input-type=module -e "import { IndexWriter } from 'lucene-typescript'; console.log(IndexWriter.name)")
+```
 
 ## License
 
