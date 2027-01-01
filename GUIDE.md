@@ -1,5 +1,9 @@
 # Search guide
 
+[Project overview](README.md) · [Quick start](README.md#run-locally)
+
+[Index a collection](#index-a-collection) · [Build a query](#build-a-query) · [Understand scores and pages](#understand-scores-and-pages) · [Inspect a dictionary](#inspect-a-dictionary) · [Work with snapshots](#work-with-snapshots) · [Verify locally](#verify-locally)
+
 ## Index a collection
 
 A document has a unique, nonempty string `id` and named fields. The ID is stored and indexed as a case-sensitive keyword. Strings and arrays of strings use text analysis by default. Numbers, booleans and null are stored as metadata. A reader returns immutable copies of stored values.

@@ -1,3 +1,5 @@
+// Run `npm run demo` from the repository root.
+
 import { IndexWriter, IndexReader, q } from 'lucene-typescript'
 
 const writer = new IndexWriter({

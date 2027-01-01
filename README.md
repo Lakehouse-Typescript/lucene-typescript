@@ -2,7 +2,7 @@
 
 Full-text search for Node.js and browsers. Index documents, search an immutable snapshot and inspect why each result ranked where it did. The ESM library includes TypeScript declarations and runs with zero runtime dependencies.
 
-Node.js 20+ · [Quick start](#run-locally) · [Install from source](#install-from-source) · [Next step](#add-semantic-matches) · [Persist a commit](#persist-a-commit) · [Compatibility](#compatibility) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [License](#license)
+Node.js 20+ · [Quick start](#run-locally) · [Install from source](#install-from-source) · [Add semantic matches](#add-semantic-matches) · [Persist a commit](#persist-a-commit) · [Compatibility](#compatibility) · [Guide](https://github.com/Lakehouse-Typescript/lucene-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [License](#license)
 
 ```ts
 import { IndexWriter } from 'lucene-typescript'
@@ -84,7 +84,7 @@ Use the same document IDs for text hits and a [FAISS vector index](https://githu
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command imports `IndexWriter` from the archive and prints its name.
+Run these commands from the repository root to test the package in a temporary project. The final command prints `IndexWriter`, confirming that the installed package exports it.
 
 ```sh
 npm install
