@@ -80,7 +80,7 @@ The [guide](GUIDE.md) covers field configuration, query examples, ranking, file 
 
 ## Add semantic matches
 
-Use the same document IDs for text hits and a [FAISS vector index](https://github.com/Lakehouse-Typescript/faiss-typescript). The [Lakesearch example](https://github.com/Lakehouse-Typescript/lakesearch-typescript) combines the two ranked lists and explains how each document earned its score.
+Use the same document IDs for text hits and a [FAISS vector index](https://github.com/Lakehouse-Typescript/faiss-typescript). The [LakeFlow search example](https://github.com/Lakehouse-Typescript/lakeflow-typescript/blob/main/docs/search.md) combines the two ranked lists and explains how each document earned its score.
 
 ## Install from source
 
